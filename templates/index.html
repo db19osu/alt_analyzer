@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ALT Analyzer</title>
+  <style>
+    :root {
+      --bg: #020617;
+      --card: #0f172a;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56,189,248,0.1);
+      --text-main: #e5e7eb;
+      --text-muted: #9ca3af;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      background: radial-gradient(circle at top, #0ea5e9 0, #020617 40%, #020617 100%);
+      color: var(--text-main);
+      min-height: 100vh;
+    }
+
+    .overlay {
+      background: radial-gradient(circle at top, rgba(15,23,42,0.6), rgba(15,23,42,1));
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 32px 16px 48px;
+    }
+
+    h1 {
+      font-size: 28px;
+      margin-bottom: 4px;
+    }
+
+    .subtitle {
+      color: var(--text-muted);
+      margin-bottom: 24px;
+      font-size: 14px;
+    }
+
+    .card {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 18px 20px;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+      border: 1px solid rgba(148,163,184,0.25);
+      margin-bottom: 20px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      margin-bottom: 6px;
+      color: var(--text-muted);
+    }
+
+    input[type="text"] {
+      width: 100%;
+      border-radius: 999px;
+      border: 1px solid rgba(148,163,184,0.6);
+      padding: 9px 14px;
+      background: #020617;
+      color: var(--text-main);
+      outline: none;
+      font-size: 13px;
+    }
+
+    input[type="text"]:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px rgba(56,189,248,0.35);
+    }
+
+    .row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-top: 10px;
+    }
+
+    button {
+      border: none;
+      border-radius: 999px;
+      padding: 9px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      background: linear-gradient(135deg, #0ea5e9, #22c55e);
+      color: #022c22;
+      box-shadow: 0 10px 24px rgba(34,197,94,0.4);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    button:disabled {
+      opacity: 0.65;
+      cursor: default;
+      box-shadow: none;
+    }
+
+    .status {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(148,163,184,0.2);
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-left: 6px;
+    }
+
+    .mono {
+      font-family: Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      margin-top: 6px;
+    }
+
+    th, td {
+      padding: 6px 4px;
+      text-align: left;
+    }
+
+    th {
+      color: var(--text-muted);
+      border-bottom: 1px solid rgba(148,163,184,0.4);
+    }
+
+    tr:nth-child(even) td {
+      background: rgba(15,23,42,0.7);
+    }
+
+    .pos {
+      color: #4ade80;
+    }
+
+    .neg {
+      color: #f97373;
+    }
+  </style>
+</head>
+<body>
+  <div class="overlay">
+    <div class="container">
+      <h1>ALT Analyzer</h1>
+      <div class="subtitle">
+        Type an alt name or symbol (e.g. <span class="mono">pepe</span>, <span class="mono">solana</span>, <span class="mono">arb</span>) and hit Analyze.
+      </div>
+
+      <div class="card">
+        <label for="query">
+          Alt name or symbol
+          <span class="pill">powered by CoinGecko search</span>
+        </label>
+        <input id="query" type="text" placeholder="e.g. pepe, solana, link" />
+        <div class="row">
+          <button id="analyze-btn">🔍 Analyze</button>
+          <span id="status" class="status"></span>
+        </div>
+      </div>
+
+      <div id="results"></div>
+    </div>
+  </div>
+
+  <script>
+    const queryInput = document.getElementById("query");
+    const btn = document.getElementById("analyze-btn");
+    const statusEl = document.getElementById("status");
+    const resultsEl = document.getElementById("results");
+
+    function formatUsd(x) {
+      return x.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    }
+
+    function formatBigUsd(x) {
+      if (x >= 1_000_000_000) {
+        return "$" + (x / 1_000_000_000).toFixed(2) + "B";
+      } else if (x >= 1_000_000) {
+        return "$" + (x / 1_000_000).toFixed(2) + "M";
+      }
+      return "$" + formatUsd(x);
+    }
+
+    function pctClass(p) {
+      if (p > 0.01) return "pos";
+      if (p < -0.01) return "neg";
+      return "";
+    }
+
+    async function analyze() {
+      const q = queryInput.value.trim();
+      if (!q) {
+        statusEl.textContent = "Enter an alt name or symbol.";
+        return;
+      }
+
+      btn.disabled = true;
+      statusEl.textContent = "Fetching data...";
+      resultsEl.innerHTML = "";
+
+      try {
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: q }),
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || ("HTTP " + res.status));
+        }
+
+        const data = await res.json();
+        console.log(data);
+
+        const coin = data.coin;
+        const m = data.market;
+        const v = data.volumeTop5;
+        const rel = data.relativeChanges || [];
+
+        const volPct = v.vs_avg_percent || 0;
+        const volPctClass = pctClass(volPct);
+
+        let html = "";
+
+        // Overview card
+        html += `
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <div>
+                <div style="font-size:18px;font-weight:600;">${coin.name} <span class="mono">(${coin.symbol.toUpperCase()})</span></div>
+              </div>
+            </div>
+            <p class="mono">Price: $${formatUsd(m.current_price || 0)}</p>
+            <p class="mono">Market cap: ${formatBigUsd(m.market_cap || 0)}</p>
+          </div>
+        `;
+
+        // Volume card
+        html += `
+          <div class="card">
+            <h3 style="margin-top:0;margin-bottom:4px;font-size:15px;">Volume</h3>
+            <p class="mono">
+              24h volume (top 5 exchanges): ${formatBigUsd(v.total_usd || 0)}
+              <span class="${volPctClass}">
+                (${volPct >= 0 ? "+" : ""}${volPct.toFixed(2)}% vs 30d avg global volume)
+              </span>
+            </p>
+            <p class="mono">
+              30d avg global volume: ${formatBigUsd(v.avg_30d_volume_usd || 0)}
+            </p>
+            <p style="margin-top:8px;font-size:13px;color:#9ca3af;">Top 5 exchanges by 24h volume:</p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Exchange</th>
+                  <th>24h Volume (USD)</th>
+                </tr>
+              </thead>
+              <tbody>
+        `;
+
+        (v.exchanges || []).forEach(ex => {
+          html += `
+            <tr>
+              <td>${ex.exchange}</td>
+              <td class="mono">${formatUsd(ex.volume_usd || 0)}</td>
+            </tr>
+          `;
+        });
+
+        if (!v.exchanges || v.exchanges.length === 0) {
+          html += `
+            <tr><td colspan="2" class="mono">No exchange volume data available.</td></tr>
+          `;
+        }
+
+        html += `
+              </tbody>
+            </table>
+          </div>
+        `;
+
+        // Relative performance table
+        html += `
+          <div class="card">
+            <h3 style="margin-top:0;margin-bottom:4px;font-size:15px;">Price change vs Bitcoin</h3>
+            <p class="status">Changes in % from now to each lookback. Relative = ALT - BTC.</p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Horizon</th>
+                  <th>ALT change</th>
+                  <th>BTC change</th>
+                  <th>Relative</th>
+                </tr>
+              </thead>
+              <tbody>
+        `;
+
+        if (!rel || rel.length === 0) {
+          html += `<tr><td colspan="4" class="mono">Not enough price history available.</td></tr>`;
+        } else {
+          rel.forEach(row => {
+            const altPct = row.alt_change_pct || 0;
+            const btcPct = row.btc_change_pct || 0;
+            const relPct = row.relative_pct || 0;
+
+            html += `
+              <tr>
+                <td>${row.horizon}</td>
+                <td class="mono ${pctClass(altPct)}">${altPct >= 0 ? "+" : ""}${altPct.toFixed(2)}%</td>
+                <td class="mono ${pctClass(btcPct)}">${btcPct >= 0 ? "+" : ""}${btcPct.toFixed(2)}%</td>
+                <td class="mono ${pctClass(relPct)}">${relPct >= 0 ? "+" : ""}${relPct.toFixed(2)}%</td>
+              </tr>
+            `;
+          });
+        }
+
+        html += `
+              </tbody>
+            </table>
+          </div>
+        `;
+
+        resultsEl.innerHTML = html;
+        statusEl.textContent = "Done.";
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "Error: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    btn.addEventListener("click", analyze);
+    queryInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        analyze();
+      }
+    });
+  </script>
+</body>
+</html>
